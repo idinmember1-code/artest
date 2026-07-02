@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AirDraw — วาดรูปด้วยมือ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#08080f;
+    --cyan:#00f0ff;
+    --magenta:#ff2fd0;
+    --violet:#7b61ff;
+    --ink:#f2f2fb;
+    --dim:#8b8ba3;
+    --panel:rgba(14,14,24,0.72);
+    --line:rgba(255,255,255,0.08);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{
+    width:100%; height:100%;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:'Inter',sans-serif;
+    overflow:hidden;
+    -webkit-tap-highlight-color:transparent;
+  }
+  #stage{
+    position:relative;
+    width:100vw; height:100vh;
+    display:flex; align-items:center; justify-content:center;
+  }
+  video, canvas{
+    position:absolute;
+    top:0; left:0;
+    width:100%; height:100%;
+    object-fit:cover;
+  }
+  video{
+    transform:scaleX(-1);
+    filter:saturate(0.55) brightness(0.62) contrast(1.05);
+  }
+  #drawCanvas{
+    z-index:2;
+  }
+  #hudCanvas{
+    z-index:3;
+    pointer-events:none;
+  }
+
+  /* vignette + grid to sell the "AR" feel */
+  #vignette{
+    position:absolute; inset:0; z-index:4; pointer-events:none;
+    background:
+      radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.55) 100%);
+  }
+  #scanlines{
+    position:absolute; inset:0; z-index:4; pointer-events:none;
+    background:repeating-linear-gradient(
+      to bottom, rgba(255,255,255,0.015) 0px, rgba(255,255,255,0.015) 1px,
+      transparent 1px, transparent 3px
+    );
+    mix-blend-mode:overlay;
+  }
+
+  /* top bar */
+  #topbar{
+    position:absolute; top:0; left:0; right:0; z-index:10;
+    display:flex; align-items:center; justify-content:space-between;
+    padding:18px 22px;
+    pointer-events:none;
+  }
+  #brand{
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:700;
+    font-size:18px;
+    letter-spacing:0.02em;
+    display:flex; align-items:center; gap:8px;
+  }
+  #brand .dot{
+    width:9px; height:9px; border-radius:50%;
+    background:var(--cyan);
+    box-shadow:0 0 10px var(--cyan), 0 0 20px var(--cyan);
+  }
+  #status{
+    font-family:'Space Grotesk',sans-serif;
+    font-size:11px;
+    letter-spacing:0.14em;
+    text-transform:uppercase;
+    color:var(--dim);
+    display:flex; align-items:center; gap:8px;
+    pointer-events:auto;
+    background:var(--panel);
+    border:1px solid var(--line);
+    padding:7px 12px;
+    border-radius:100px;
+    backdrop-filter:blur(10px);
+  }
+  #statusDot{
+    width:7px; height:7px; border-radius:50%;
+    background:#ff4d4d;
+    transition:background 0.2s;
+  }
+  #statusDot.live{ background:#3dffb0; box-shadow:0 0 8px #3dffb0;}
+  #statusDot.pinch{ background:var(--magenta); box-shadow:0 0 10px var(--magenta);}
+
+  /* start overlay */
+  #startOverlay{
+    position:absolute; inset:0; z-index:50;
+    background:radial-gradient(ellipse at 50% 30%, #12121e 0%, #060609 70%);
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:32px;
+  }
+  #startOverlay .eyebrow{
+    font-family:'Space Grotesk',sans-serif;
+    font-size:11px; letter-spacing:0.22em; text-transform:uppercase;
+    color:var(--cyan); margin-bottom:18px;
+  }
+  #startOverlay h1{
+    font-family:'Space Grotesk',sans-serif;
+    font-size:clamp(28px,6vw,52px);
+    font-weight:700;
+    line-height:1.05;
+    background:linear-gradient(120deg,#fff 20%, var(--cyan) 55%, var(--magenta) 90%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    max-width:720px;
+  }
+  #startOverlay p{
+    color:var(--dim); font-size:15px; margin-top:16px; max-width:440px; line-height:1.6;
+  }
+  #startBtn{
+    margin-top:34px;
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600; font-size:15px;
+    color:#08080f;
+    background:linear-gradient(120deg,var(--cyan),var(--violet));
+    border:none; padding:15px 34px; border-radius:100px;
+    cursor:pointer;
+    box-shadow:0 0 30px rgba(0,240,255,0.25);
+    transition:transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  #startBtn:hover{ transform:translateY(-2px); box-shadow:0 0 40px rgba(0,240,255,0.4);}
+  #startBtn:active{ transform:translateY(0);}
+  #startErr{
+    margin-top:18px; color:#ff8080; font-size:13px; max-width:420px; display:none;
+  }
+  .hint-row{
+    display:flex; gap:22px; margin-top:38px; flex-wrap:wrap; justify-content:center;
+  }
+  .hint{
+    display:flex; flex-direction:column; align-items:center; gap:8px;
+    color:var(--dim); font-size:12px; width:110px;
+  }
+  .hint .icon{
+    width:44px; height:44px; border-radius:14px;
+    border:1px solid var(--line); background:var(--panel);
+    display:flex; align-items:center; justify-content:center;
+    font-size:20px;
+  }
+
+  /* bottom dock */
+  #dock{
+    position:absolute; bottom:22px; left:50%; transform:translateX(-50%);
+    z-index:10;
+    display:flex; align-items:center; gap:14px;
+    background:var(--panel);
+    border:1px solid var(--line);
+    padding:12px 16px;
+    border-radius:100px;
+    backdrop-filter:blur(14px);
+    box-shadow:0 8px 32px rgba(0,0,0,0.4);
+  }
+  .swatches{ display:flex; gap:8px; padding-right:10px; border-right:1px solid var(--line);}
+  .swatch{
+    width:26px; height:26px; border-radius:50%;
+    border:2px solid rgba(255,255,255,0.15);
+    cursor:pointer;
+    transition:transform 0.12s ease, border-color 0.12s ease;
+  }
+  .swatch:hover{ transform:scale(1.12);}
+  .swatch.active{ border-color:#fff; transform:scale(1.18);}
+
+  .dock-btn{
+    width:38px; height:38px; border-radius:50%;
+    border:1px solid var(--line);
+    background:rgba(255,255,255,0.03);
+    color:var(--ink);
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer; font-size:16px;
+    transition:background 0.12s ease, transform 0.12s ease;
+  }
+  .dock-btn:hover{ background:rgba(255,255,255,0.09); transform:translateY(-1px);}
+  .dock-btn:active{ transform:translateY(0);}
+
+  #brushWrap{
+    display:flex; align-items:center; gap:8px;
+    padding:0 8px; border-right:1px solid var(--line);
+  }
+  #brushSize{
+    width:80px; accent-color:var(--cyan);
+  }
+  #brushDot{
+    width:14px; height:14px; border-radius:50%;
+    background:var(--cyan);
+  }
+
+  #pinchMeter{
+    position:absolute; left:50%; top:16px; transform:translateX(-50%);
+    z-index:10;
+    font-family:'Space Grotesk',sans-serif;
+    font-size:11px; letter-spacing:0.12em; text-transform:uppercase;
+    color:var(--magenta);
+    opacity:0; transition:opacity 0.15s ease;
+    background:var(--panel); border:1px solid var(--line);
+    padding:6px 14px; border-radius:100px;
+    display:flex; align-items:center; gap:8px;
+  }
+  #pinchMeter.show{ opacity:1;}
+
+  @media (max-width:560px){
+    #dock{ gap:9px; padding:10px 12px; max-width:94vw;}
+    .swatch{ width:22px; height:22px;}
+    .dock-btn{ width:33px; height:33px; font-size:14px;}
+    #brushSize{ width:56px;}
+    .hint-row{ gap:12px;}
+    .hint{ width:84px;}
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    * { transition:none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="drawCanvas"></canvas>
+  <canvas id="hudCanvas"></canvas>
+  <div id="vignette"></div>
+  <div id="scanlines"></div>
+
+  <div id="topbar">
+    <div id="brand"><span class="dot"></span>AirDraw</div>
+    <div id="status"><span id="statusDot"></span><span id="statusText">กล้องยังไม่เปิด</span></div>
+  </div>
+
+  <div id="pinchMeter"><span>✎</span><span>กำลังวาด</span></div>
+
+  <div id="dock" style="display:none;">
+    <div class="swatches" id="swatches"></div>
+    <div id="brushWrap">
+      <div id="brushDot"></div>
+      <input type="range" id="brushSize" min="2" max="30" value="8">
+    </div>
+    <button class="dock-btn" id="undoBtn" title="ย้อนกลับ">↩</button>
+    <button class="dock-btn" id="clearBtn" title="ล้างทั้งหมด">✕</button>
+    <button class="dock-btn" id="saveBtn" title="บันทึกภาพ">⬇</button>
+    <button class="dock-btn" id="cameraBtn" title="ซ่อน/แสดงกล้อง">👁</button>
+  </div>
+
+  <div id="startOverlay">
+    <div class="eyebrow">Air Drawing · Hand Tracking</div>
+    <h1>วาดรูปกลางอากาศ<br>ด้วยปลายนิ้วของคุณ</h1>
+    <p>ใช้กล้องตรวจจับมือแบบเรียลไทม์ — หนีบนิ้วโป้งกับนิ้วชี้เพื่อเริ่มวาด คล้ายวาดภาพใน VR แต่ทำผ่านเบราว์เซอร์ตรง ๆ</p>
+    <button id="startBtn">เปิดกล้องแล้วเริ่มวาด</button>
+    <div id="startErr"></div>
+    <div class="hint-row">
+      <div class="hint"><div class="icon">🤏</div>หนีบนิ้ว = วาด</div>
+      <div class="hint"><div class="icon">✋</div>คลายนิ้ว = ยกปากกา</div>
+      <div class="hint"><div class="icon">🎨</div>เลือกสีด้านล่าง</div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const drawCanvas = document.getElementById('drawCanvas');
+  const hudCanvas = document.getElementById('hudCanvas');
+  const dctx = drawCanvas.getContext('2d');
+  const hctx = hudCanvas.getContext('2d');
+  const startOverlay = document.getElementById('startOverlay');
+  const startBtn = document.getElementById('startBtn');
+  const startErr = document.getElementById('startErr');
+  const dock = document.getElementById('dock');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const pinchMeter = document.getElementById('pinchMeter');
+  const brushSize = document.getElementById('brushSize');
+  const brushDot = document.getElementById('brushDot');
+  const swatchesEl = document.getElementById('swatches');
+  const undoBtn = document.getElementById('undoBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const saveBtn = document.getElementById('saveBtn');
+  const cameraBtn = document.getElementById('cameraBtn');
+
+  const COLORS = ['#00f0ff','#ff2fd0','#7b61ff','#3dffb0','#ffd23d','#ffffff'];
+  let currentColor = COLORS[0];
+  let currentWidth = parseInt(brushSize.value, 10);
+  let cameraVisible = true;
+
+  COLORS.forEach((c,i)=>{
+    const el = document.createElement('div');
+    el.className = 'swatch' + (i===0 ? ' active':'');
+    el.style.background = c;
+    el.addEventListener('click', ()=>{
+      currentColor = c;
+      brushDot.style.background = c;
+      [...swatchesEl.children].forEach(s=>s.classList.remove('active'));
+      el.classList.add('active');
+    });
+    swatchesEl.appendChild(el);
+  });
+
+  function resize(){
+    const w = window.innerWidth, h = window.innerHeight;
+    [drawCanvas, hudCanvas].forEach(c=>{
+      const prev = document.createElement('canvas');
+      prev.width = c.width; prev.height = c.height;
+      prev.getContext('2d').drawImage(c,0,0);
+      c.width = w; c.height = h;
+      if (c === drawCanvas) c.getContext('2d').drawImage(prev,0,0,w,h);
+    });
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---- drawing state ----
+  let strokes = [];        // completed strokes for undo
+  let currentStroke = null;
+  let isPinching = false;
+  let lastPoint = null;
+  let pinchStableFrames = 0;
+  let releaseStableFrames = 0;
+
+  function redrawAll(){
+    dctx.clearRect(0,0,drawCanvas.width, drawCanvas.height);
+    strokes.forEach(stroke=>{
+      if (stroke.points.length < 2) return;
+      dctx.strokeStyle = stroke.color;
+      dctx.lineWidth = stroke.width;
+      dctx.lineCap = 'round';
+      dctx.lineJoin = 'round';
+      dctx.shadowColor = stroke.color;
+      dctx.shadowBlur = stroke.width * 1.4;
+      dctx.beginPath();
+      dctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+      for(let i=1;i<stroke.points.length;i++){
+        dctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+      }
+      dctx.stroke();
+    });
+    dctx.shadowBlur = 0;
+  }
+
+  function addPoint(x,y){
+    if(!currentStroke) return;
+    currentStroke.points.push({x,y});
+    const pts = currentStroke.points;
+    if(pts.length >= 2){
+      const a = pts[pts.length-2], b = pts[pts.length-1];
+      dctx.strokeStyle = currentStroke.color;
+      dctx.lineWidth = currentStroke.width;
+      dctx.lineCap = 'round';
+      dctx.lineJoin = 'round';
+      dctx.shadowColor = currentStroke.color;
+      dctx.shadowBlur = currentStroke.width * 1.4;
+      dctx.beginPath();
+      dctx.moveTo(a.x,a.y);
+      dctx.lineTo(b.x,b.y);
+      dctx.stroke();
+      dctx.shadowBlur = 0;
+    }
+  }
+
+  undoBtn.addEventListener('click', ()=>{
+    strokes.pop();
+    redrawAll();
+  });
+  clearBtn.addEventListener('click', ()=>{
+    strokes = [];
+    currentStroke = null;
+    dctx.clearRect(0,0,drawCanvas.width, drawCanvas.height);
+  });
+  saveBtn.addEventListener('click', ()=>{
+    const out = document.createElement('canvas');
+    out.width = drawCanvas.width; out.height = drawCanvas.height;
+    const octx = out.getContext('2d');
+    octx.fillStyle = '#08080f';
+    octx.fillRect(0,0,out.width,out.height);
+    octx.drawImage(drawCanvas,0,0);
+    const a = document.createElement('a');
+    a.download = 'airdraw.png';
+    a.href = out.toDataURL('image/png');
+    a.click();
+  });
+  cameraBtn.addEventListener('click', ()=>{
+    cameraVisible = !cameraVisible;
+    video.style.visibility = cameraVisible ? 'visible' : 'hidden';
+  });
+  brushSize.addEventListener('input', ()=>{
+    currentWidth = parseInt(brushSize.value,10);
+    brushDot.style.width = brushDot.style.height = (8 + currentWidth*0.6) + 'px';
+  });
+  brushDot.style.background = currentColor;
+
+  // ---- hand tracking ----
+  function dist(a,b){
+    return Math.hypot(a.x-b.x, a.y-b.y);
+  }
+
+  function onResults(results){
+    hctx.clearRect(0,0,hudCanvas.width, hudCanvas.height);
+
+    if(!results.multiHandLandmarks || results.multiHandLandmarks.length === 0){
+      statusDot.className = 'live';
+      statusText.textContent = 'ไม่พบมือ — ยกมือให้เห็นในกล้อง';
+      if(isPinching){
+        isPinching = false;
+        currentStroke = null;
+        pinchMeter.classList.remove('show');
+      }
+      return;
+    }
+
+    const lm = results.multiHandLandmarks[0];
+    const w = hudCanvas.width, h = hudCanvas.height;
+
+    // mirror x because video is mirrored
+    const toScreen = (p)=>({ x:(1-p.x)*w, y:p.y*h });
+
+    const thumbTip = toScreen(lm[4]);
+    const indexTip = toScreen(lm[8]);
+    const wrist = toScreen(lm[0]);
+    const middleMcp = toScreen(lm[9]);
+
+    const handScale = Math.max(dist(wrist, middleMcp), 30);
+    const pinchDist = dist(thumbTip, indexTip);
+    const pinchRatio = pinchDist / handScale;
+    const PINCH_ON = 0.45;
+    const PINCH_OFF = 0.6;
+
+    // draw hand skeleton (subtle HUD)
+    hctx.strokeStyle = 'rgba(0,240,255,0.35)';
+    hctx.lineWidth = 1.5;
+    const connections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+      [0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],
+      [0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17]];
+    hctx.beginPath();
+    connections.forEach(([s,e])=>{
+      const ps = toScreen(lm[s]), pe = toScreen(lm[e]);
+      hctx.moveTo(ps.x, ps.y);
+      hctx.lineTo(pe.x, pe.y);
+    });
+    hctx.stroke();
+
+    lm.forEach(p=>{
+      const s = toScreen(p);
+      hctx.beginPath();
+      hctx.arc(s.x, s.y, 2, 0, Math.PI*2);
+      hctx.fillStyle = 'rgba(0,240,255,0.5)';
+      hctx.fill();
+    });
+
+    const cursor = { x:(thumbTip.x+indexTip.x)/2, y:(thumbTip.y+indexTip.y)/2 };
+
+    // hysteresis for stable pinch detection
+    if(pinchRatio < PINCH_ON){
+      pinchStableFrames++; releaseStableFrames = 0;
+    } else if(pinchRatio > PINCH_OFF){
+      releaseStableFrames++; pinchStableFrames = 0;
+    }
+
+    if(!isPinching && pinchStableFrames >= 2){
+      isPinching = true;
+      currentStroke = { color: currentColor, width: currentWidth, points: [] };
+      strokes.push(currentStroke);
+      addPoint(cursor.x, cursor.y);
+      pinchMeter.classList.add('show');
+    } else if(isPinching && releaseStableFrames >= 2){
+      isPinching = false;
+      currentStroke = null;
+      pinchMeter.classList.remove('show');
+    } else if(isPinching){
+      addPoint(cursor.x, cursor.y);
+    }
+
+    // draw cursor ring
+    hctx.beginPath();
+    hctx.arc(cursor.x, cursor.y, isPinching ? currentWidth*0.9+6 : 12, 0, Math.PI*2);
+    hctx.strokeStyle = isPinching ? currentColor : 'rgba(255,255,255,0.6)';
+    hctx.lineWidth = 2;
+    hctx.shadowColor = isPinching ? currentColor : 'transparent';
+    hctx.shadowBlur = isPinching ? 14 : 0;
+    hctx.stroke();
+    hctx.shadowBlur = 0;
+
+    statusDot.className = isPinching ? 'pinch' : 'live';
+    statusText.textContent = isPinching ? 'กำลังวาด' : 'พร้อมวาด — หนีบนิ้วเพื่อเริ่ม';
+  }
+
+  async function start(){
+    startBtn.disabled = true;
+    startBtn.textContent = 'กำลังขอสิทธิ์กล้อง…';
+    startErr.style.display = 'none';
+
+    try{
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode:'user', width:{ideal:1280}, height:{ideal:720} },
+        audio:false
+      });
+      video.srcObject = stream;
+      await video.play();
+    }catch(err){
+      startBtn.disabled = false;
+      startBtn.textContent = 'เปิดกล้องแล้วเริ่มวาด';
+      startErr.style.display = 'block';
+      startErr.textContent = 'เปิดกล้องไม่สำเร็จ: ' + (err && err.message ? err.message : err) +
+        ' — โปรดอนุญาตการใช้กล้อง และเปิดหน้านี้ผ่าน https:// หรือ localhost (ไม่ใช่เปิดไฟล์ตรง ๆ ในบางเบราว์เซอร์)';
+      return;
+    }
+
+    resize();
+    startOverlay.style.display = 'none';
+    dock.style.display = 'flex';
+
+    if(typeof Hands === 'undefined'){
+      statusText.textContent = 'โหลดโมดูลตรวจจับมือไม่สำเร็จ (ตรวจการเชื่อมต่ออินเทอร์เน็ต)';
+      return;
+    }
+
+    const hands = new Hands({
+      locateFile: (file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onResults);
+
+    const camera = new Camera(video, {
+      onFrame: async ()=>{ await hands.send({image: video}); },
+      width: 1280,
+      height: 720
+    });
+    camera.start();
+    statusText.textContent = 'พร้อมวาด — หนีบนิ้วเพื่อเริ่ม';
+    statusDot.className = 'live';
+  }
+
+  startBtn.addEventListener('click', start);
+})();
+</script>
+</body>
+</html>
